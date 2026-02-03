@@ -1,0 +1,579 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Valentine Quest 💘</title>
+  <style>
+    html, body { margin:0; padding:0; background:#0b1020; height:100%; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial; }
+    .wrap { display:flex; align-items:center; justify-content:center; height:100%; }
+    canvas { background: radial-gradient(circle at 30% 20%, #2a2f55, #0b1020 70%); border: 2px solid rgba(255,255,255,0.15); border-radius: 14px; max-width: 95vw; max-height: 85vh; display:block; }
+    .hud {
+      position: fixed; top: 12px; left: 12px; right: 12px;
+      display:flex; gap:10px; align-items:center; justify-content:space-between;
+      color: rgba(255,255,255,0.9); font-size: 14px;
+      pointer-events:none;
+    }
+    .pill { pointer-events:auto; background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.15); padding: 8px 10px; border-radius: 999px; }
+    .controls { opacity:0.85; }
+    .dialog {
+      position: fixed; left: 50%; transform: translateX(-50%);
+      bottom: 18px; width: min(760px, 92vw);
+      background: rgba(0,0,0,0.65);
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 16px; padding: 14px 14px 12px;
+      color: rgba(255,255,255,0.92);
+      box-shadow: 0 12px 40px rgba(0,0,0,0.45);
+      display:none;
+    }
+    .dialog h3 { margin:0 0 6px 0; font-size: 15px; opacity:0.95; }
+    .dialog p { margin:0; line-height: 1.35; font-size: 14px; }
+    .dialog .hint { margin-top: 10px; font-size: 12px; opacity: 0.8; }
+    .btnRow { margin-top: 10px; display:flex; gap:10px; pointer-events:auto; }
+    button {
+      background: rgba(255,255,255,0.12);
+      color: rgba(255,255,255,0.92);
+      border: 1px solid rgba(255,255,255,0.18);
+      padding: 8px 10px;
+      border-radius: 12px;
+      cursor: pointer;
+    }
+    button:hover { background: rgba(255,255,255,0.18); }
+    .overlay {
+      position: fixed; inset:0;
+      background: rgba(0,0,0,0.55);
+      display:none;
+    }
+    /* small restart button */
+    #restartBtn { pointer-events:auto; }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="pill" id="status">💘 Valentine Quest</div>
+    <div class="pill controls">Move: WASD / Arrow Keys • Interact: E / Enter</div>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <div class="pill" id="collected">Collected: 0</div>
+      <button class="pill" id="restartBtn">Restart</button>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <canvas id="game"></canvas>
+  </div>
+
+  <div class="overlay" id="overlay" tabindex="-1"></div>
+
+  <div class="dialog" id="dialog" role="dialog" aria-modal="true" aria-hidden="true">
+    <h3 id="dialogTitle">Title</h3>
+    <p id="dialogText">Text</p>
+    <div class="btnRow">
+      <button id="nextBtn">Continue</button>
+      <button id="skipBtn">Close</button>
+    </div>
+    <div class="hint">Tip: press E/Enter to continue</div>
+  </div>
+
+<script>
+(() => {
+  // =========================
+  // CUSTOMIZE THESE (defaults will be overridden by URL params or localStorage):
+  // =========================
+  const DEFAULTS = {
+    HER_NAME: "Jasmine",
+    YOUR_NAME: "Brandon",
+    DOG_NAME: "Your Dog",
+    CAT_NAME: "Your Cat",
+  };
+
+  // Load from URL params or localStorage
+  const params = new URLSearchParams(location.search);
+  function loadName(key) {
+    const param = params.get(key.toLowerCase());
+    if (param) {
+      try { localStorage.setItem(key, param); } catch(e){}
+      return param;
+    }
+    try { const stored = localStorage.getItem(key); if (stored) return stored; } catch(e){}
+    return DEFAULTS[key];
+  }
+
+  const HER_NAME = loadName('HER_NAME');
+  const YOUR_NAME = loadName('YOUR_NAME');
+  const DOG_NAME = loadName('DOG_NAME');
+  const CAT_NAME = loadName('CAT_NAME');
+
+  // Dialog / story beats
+  const STORY = {
+    intro: [
+      `Welcome, ${HER_NAME} 🌸`,
+      `Today is a little adventure...`,
+      `Walk around, collect memories, and say hi to the people you love.`,
+      `At the end… there’s a surprise 💘`
+    ],
+    npcTalk: [
+      `Hi ${HER_NAME}! How are you?`,
+      `How was your day today?`,
+      `I hope you’re proud of yourself. Keep going ✨`
+    ],
+    pickupDog: [
+      `${DOG_NAME} 🐶 is with you in your heart.`,
+      `A love like that doesn’t disappear.`,
+      `You carry that joy forward.``
+    ],
+    pickupCat: [
+      `${CAT_NAME} 🐱 joins your party!`,
+      `Soft paws, warm naps, and little moments 🫶`
+    ],
+    mid: [
+      `Cute obstacle time!`,
+      `Dodge the moving hearts. They’re… a little mischievous 😅`,
+      `You got this.``
+    ],
+    end: [
+      `You made it to the final spot…`,
+      `${YOUR_NAME} is waiting for you.`,
+      `${HER_NAME}… will you be my Valentine? 💘`
+    ],
+    yes: [
+      `AAAAAAAA 😭💖`,
+      `Best answer ever.`,
+      `Happy Valentine’s Day, ${HER_NAME}!`
+    ]
+  };
+
+  // =========================
+  // Canvas setup (high-DPI friendly)
+  // =========================
+  const LOGICAL_WIDTH = 900;
+  const LOGICAL_HEIGHT = 520;
+
+  const canvas = document.getElementById("game");
+  const ctx = canvas.getContext("2d");
+  function resizeCanvasForDPR() {
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    canvas.style.width = LOGICAL_WIDTH + 'px';
+    canvas.style.height = LOGICAL_HEIGHT + 'px';
+    canvas.width = Math.floor(LOGICAL_WIDTH * dpr);
+    canvas.height = Math.floor(LOGICAL_HEIGHT * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); // scale so drawing uses logical coords
+  }
+  resizeCanvasForDPR();
+  window.addEventListener('resize', () => { resizeCanvasForDPR(); });
+
+  const statusEl = document.getElementById("status");
+  const collectedEl = document.getElementById("collected");
+
+  // Dialog UI
+  const overlay = document.getElementById("overlay");
+  const dialogBox = document.getElementById("dialog");
+  const dialogTitle = document.getElementById("dialogTitle");
+  const dialogText = document.getElementById("dialogText");
+  const nextBtn = document.getElementById("nextBtn");
+  const skipBtn = document.getElementById("skipBtn");
+
+  const restartBtn = document.getElementById('restartBtn');
+
+  let dialogQueue = [];
+  let dialogOpen = false;
+  let dialogOnFinish = null;
+  let yesNoMode = false;
+
+  function openDialog(title, lines, onFinish=null) {
+    dialogQueue = [...lines];
+    dialogOpen = true;
+    dialogOnFinish = onFinish;
+    overlay.style.display = "block";
+    dialogBox.style.display = "block";
+    dialogBox.setAttribute('aria-hidden', 'false');
+    dialogTitle.textContent = title;
+    dialogText.textContent = dialogQueue.shift() || "";
+    // focus first actionable button
+    nextBtn.focus();
+  }
+  function advanceDialog() {
+    if (!dialogOpen) return;
+    const next = dialogQueue.shift();
+    if (next) {
+      dialogText.textContent = next;
+    } else {
+      closeDialog();
+    }
+  }
+  function closeDialog() {
+    dialogOpen = false;
+    overlay.style.display = "none";
+    dialogBox.style.display = "none";
+    dialogBox.setAttribute('aria-hidden', 'true');
+    const cb = dialogOnFinish;
+    dialogOnFinish = null;
+    if (typeof cb === "function") cb();
+    // reset yesNoMode just in case
+    yesNoMode = false;
+    nextBtn.textContent = "Continue";
+    skipBtn.textContent = "Close";
+    // return focus to canvas
+    canvas.focus();
+  }
+
+  // unified button handlers that respect yesNoMode
+  nextBtn.addEventListener('click', () => {
+    if (yesNoMode) {
+      handleYes();
+    } else advanceDialog();
+  });
+  skipBtn.addEventListener('click', () => {
+    if (yesNoMode) {
+      handleThink();
+    } else closeDialog();
+  });
+
+  window.addEventListener("keydown", (e) => {
+    if ((e.key === "e" || e.key === "E" || e.key === "Enter") && dialogOpen) {
+      e.preventDefault();
+      if (yesNoMode) {
+        handleYes();
+      } else advanceDialog();
+    }
+  });
+
+  function handleYes() {
+    // Yes was chosen in yes/no mode
+    yesNoMode = false;
+    nextBtn.textContent = "Continue";
+    skipBtn.textContent = "Close";
+    openDialog("YAY 💖", STORY.yes, () => {
+      statusEl.textContent = "💘 Completed! Screenshot this 💖";
+    });
+  }
+  function handleThink() {
+    dialogText.textContent = "Take your time… but I’m hoping it’s a YES 😌💘";
+  }
+
+  // =========================
+  // Game objects
+  // =========================
+  const keys = new Set();
+  window.addEventListener("keydown", e => keys.add(e.key));
+  window.addEventListener("keyup", e => keys.delete(e.key));
+
+  function rectsOverlap(a,b){
+    return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y;
+  }
+
+  const player = {
+    x: 60, y: 420, w: 34, h: 34,
+    speed: 3.2,
+    emoji: "🌸",
+  };
+
+  const world = {
+    w: LOGICAL_WIDTH,
+    h: LOGICAL_HEIGHT,
+  };
+
+  // Walls / scenery
+  const walls = [
+    {x: 0, y: 0, w: world.w, h: 16},
+    {x: 0, y: world.h-16, w: world.w, h: 16},
+    {x: 0, y: 0, w: 16, h: world.h},
+    {x: world.w-16, y: 0, w: 16, h: world.h},
+    {x: 180, y: 90, w: 160, h: 26},
+    {x: 180, y: 116, w: 26, h: 120},
+    {x: 640, y: 320, w: 160, h: 26},
+    {x: 774, y: 160, w: 26, h: 186},
+  ];
+
+  // Pickups (memories)
+  let pickups = [
+    { id:"dog", x: 120, y: 120, w: 36, h: 36, emoji:"🐶", label: DOG_NAME, taken:false },
+    { id:"cat", x: 520, y: 90,  w: 36, h: 36, emoji:"🐱", label: CAT_NAME, taken:false },
+  ];
+
+  // NPC
+  const npc = { x: 520, y: 380, w: 40, h: 40, emoji:"🙂", label:"Friend", talked:false };
+
+  // Moving obstacles (hearts)
+  const hearts = [
+    { x: 280, y: 250, w: 26, h: 26, vx: 2.2, vy: 0, emoji:"💗" },
+    { x: 420, y: 170, w: 26, h: 26, vx: -2.0, vy: 0, emoji:"💗" },
+    { x: 650, y: 230, w: 26, h: 26, vx: 0, vy: 2.0, emoji:"💗" },
+  ];
+
+  // Final “you” spot
+  const finalSpot = { x: 820, y: 70, w: 50, h: 50, emoji:"🧍‍♂️", label: YOUR_NAME, active:false, finished:false };
+
+  let collected = 0;
+  let stage = 0; // 0 intro, 1 collecting, 2 obstacles active, 3 end
+  let invuln = 0; // brief invincibility after hit
+
+  function bumpOut(mover, blocker) {
+    const dx1 = (blocker.x + blocker.w) - mover.x;
+    const dx2 = (mover.x + mover.w) - blocker.x;
+    const dy1 = (blocker.y + blocker.h) - mover.y;
+    const dy2 = (mover.y + mover.h) - blocker.y;
+    const minX = Math.min(dx1, dx2);
+    const minY = Math.min(dy1, dy2);
+    if (minX < minY) {
+      mover.x += (dx1 < dx2) ? dx1 : -dx2;
+    } else {
+      mover.y += (dy1 < dy2) ? dy1 : -dy2;
+    }
+  }
+
+  function tryMove(nx, ny) {
+    player.x = nx; player.y = ny;
+    for (const w of walls) {
+      if (rectsOverlap(player, w)) bumpOut(player, w);
+    }
+    player.x = Math.max(16, Math.min(world.w-16-player.w, player.x));
+    player.y = Math.max(16, Math.min(world.h-16-player.h, player.y));
+  }
+
+  function distance(a,b){
+    const ax = a.x + a.w/2, ay = a.y + a.h/2;
+    const bx = b.x + b.w/2, by = b.y + b.h/2;
+    return Math.hypot(ax-bx, ay-by);
+  }
+
+  function interact() {
+    if (dialogOpen) return;
+
+    if (!npc.talked && distance(player, npc) < 70) {
+      npc.talked = true;
+      openDialog("A friendly hello 💬", STORY.npcTalk);
+      return;
+    }
+
+    for (const p of pickups) {
+      if (!p.taken && distance(player, p) < 70) {
+        p.taken = true;
+        collected++;
+        collectedEl.textContent = `Collected: ${collected}`;
+        if (p.id === "dog") openDialog(`${p.label}`, STORY.pickupDog);
+        if (p.id === "cat") openDialog(`${p.label}`, STORY.pickupCat);
+        if (collected >= 2 && stage < 2) {
+          stage = 2;
+          openDialog("Level 2 💗", STORY.mid, () => {
+            statusEl.textContent = "💗 Dodge the hearts and reach the top-right!";
+            finalSpot.active = true;
+          });
+        }
+        return;
+      }
+    }
+
+    if (finalSpot.active && !finalSpot.finished && distance(player, finalSpot) < 85) {
+      finalSpot.finished = true;
+      stage = 3;
+      openDialog("Final 💘", STORY.end, () => {
+        openYesNo();
+      });
+      return;
+    }
+  }
+
+  function openYesNo() {
+    dialogQueue = [];
+    dialogOpen = true;
+    dialogOnFinish = null;
+    overlay.style.display = "block";
+    dialogBox.style.display = "block";
+    dialogBox.setAttribute('aria-hidden', 'false');
+    dialogTitle.textContent = `${YOUR_NAME} 💘`;
+    dialogText.textContent = `${HER_NAME}… will you be my Valentine?`;
+
+    yesNoMode = true;
+    nextBtn.textContent = "Yes 💖";
+    skipBtn.textContent = "Let me think 😳";
+    nextBtn.focus();
+  }
+
+  window.addEventListener("keydown", (e) => {
+    if (dialogOpen) return;
+    if (e.key === "e" || e.key === "E" || e.key === "Enter") {
+      interact();
+    }
+  });
+
+  // =========================
+  // Start story
+  // =========================
+  openDialog("Valentine Quest 💘", STORY.intro, () => {
+    statusEl.textContent = `Collect memories + talk to the NPC. (Press E)`;
+  });
+
+  // =========================
+  // Game loop
+  // =========================
+  function update() {
+    if (!dialogOpen) {
+      let vx = 0, vy = 0;
+      if (keys.has("ArrowLeft") || keys.has("a") || keys.has("A")) vx -= 1;
+      if (keys.has("ArrowRight") || keys.has("d") || keys.has("D")) vx += 1;
+      if (keys.has("ArrowUp") || keys.has("w") || keys.has("W")) vy -= 1;
+      if (keys.has("ArrowDown") || keys.has("s") || keys.has("S")) vy += 1;
+
+      if (vx !== 0 || vy !== 0) {
+        const len = Math.hypot(vx,vy);
+        vx /= len; vy /= len;
+        tryMove(player.x + vx * player.speed, player.y + vy * player.speed);
+      }
+
+      if (stage >= 2) {
+        for (const h of hearts) {
+          h.x += h.vx;
+          h.y += h.vy;
+
+          if (h.x < 30 || h.x > world.w-30-h.w) h.vx *= -1;
+          if (h.y < 30 || h.y > world.h-30-h.h) h.vy *= -1;
+
+          for (const w of walls) {
+            if (rectsOverlap(h, w)) {
+              // invert only the axis necessary
+              const overlapX = Math.min((w.x + w.w) - h.x, (h.x + h.w) - w.x);
+              const overlapY = Math.min((w.y + w.h) - h.y, (h.y + h.h) - w.y);
+              if (overlapX < overlapY) h.vx *= -1; else h.vy *= -1;
+              h.x += h.vx * 2; h.y += h.vy * 2;
+            }
+          }
+
+          if (invuln <= 0 && rectsOverlap(player, h)) {
+            invuln = 60;
+            statusEl.textContent = "💗 Oops! A heart bumped you. Keep going!";
+          }
+        }
+      }
+
+      if (invuln > 0) invuln--;
+    }
+  }
+
+  function drawEmoji(emoji, x, y, size=28) {
+    ctx.font = `${size}px system-ui, Apple Color Emoji, Segoe UI Emoji`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(emoji, x, y);
+  }
+
+  function draw() {
+    ctx.clearRect(0,0,world.w,world.h);
+
+    ctx.globalAlpha = 0.25;
+    for (let i=0;i<50;i++){
+      const x = (i*137) % world.w;
+      const y = (i*79) % world.h;
+      ctx.fillStyle = "white";
+      ctx.fillRect(x, y, 2, 2);
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = "rgba(255,255,255,0.10)";
+    for (const w of walls) ctx.fillRect(w.x, w.y, w.w, w.h);
+
+    for (const p of pickups) {
+      if (p.taken) continue;
+      ctx.fillStyle = "rgba(255,255,255,0.06)";
+      ctx.fillRect(p.x-6, p.y-6, p.w+12, p.h+12);
+      drawEmoji(p.emoji, p.x + p.w/2, p.y + p.h/2, 30);
+      ctx.fillStyle = "rgba(255,255,255,0.75)";
+      ctx.font = "12px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(p.label, p.x + p.w/2, p.y + p.h + 14);
+    }
+
+    drawEmoji(npc.emoji, npc.x + npc.w/2, npc.y + npc.h/2, 30);
+    ctx.fillStyle = "rgba(255,255,255,0.75)";
+    ctx.font = "12px system-ui";
+    ctx.textAlign = "center";
+    ctx.fillText("Say hi", npc.x + npc.w/2, npc.y + npc.h + 14);
+
+    if (finalSpot.active) {
+      ctx.fillStyle = "rgba(255, 105, 180, 0.15)";
+      ctx.fillRect(finalSpot.x-10, finalSpot.y-10, finalSpot.w+20, finalSpot.h+20);
+      drawEmoji(finalSpot.emoji, finalSpot.x + finalSpot.w/2, finalSpot.y + finalSpot.h/2, 34);
+      ctx.fillStyle = "rgba(255,255,255,0.85)";
+      ctx.font = "12px system-ui";
+      ctx.textAlign = "center";
+      ctx.fillText(`${YOUR_NAME}`, finalSpot.x + finalSpot.w/2, finalSpot.y + finalSpot.h + 14);
+    }
+
+    if (stage >= 2) {
+      for (const h of hearts) {
+        drawEmoji(h.emoji, h.x + h.w/2, h.y + h.h/2, 26);
+      }
+    }
+
+    if (invuln > 0 && Math.floor(invuln/6) % 2 === 0) {
+      ctx.globalAlpha = 0.35;
+    }
+    drawEmoji(player.emoji, player.x + player.w/2, player.y + player.h/2, 34);
+    ctx.globalAlpha = 1;
+
+    if (!dialogOpen) {
+      ctx.font = "12px system-ui";
+      ctx.fillStyle = "rgba(255,255,255,0.65)";
+      const nearNPC = distance(player, npc) < 70 && !npc.talked;
+      const nearPickup = pickups.some(p => !p.taken && distance(player,p) < 70);
+      const nearFinal = finalSpot.active && !finalSpot.finished && distance(player, finalSpot) < 85;
+
+      if (nearNPC || nearPickup || nearFinal) {
+        ctx.textAlign = "left";
+        ctx.fillText("Press E to interact", player.x - 10, player.y - 12);
+      }
+    }
+  }
+
+  function loop() {
+    update();
+    draw();
+    requestAnimationFrame(loop);
+  }
+  loop();
+
+  // =========================
+  // Restart capability
+  // =========================
+  function resetGame() {
+    // reset player and state
+    player.x = 60; player.y = 420; player.speed = 3.2; player.emoji = "🌸";
+    pickups = [
+      { id:"dog", x: 120, y: 120, w: 36, h: 36, emoji:"🐶", label: DOG_NAME, taken:false },
+      { id:"cat", x: 520, y: 90,  w: 36, h: 36, emoji:"🐱", label: CAT_NAME, taken:false },
+    ];
+    collected = 0; collectedEl.textContent = `Collected: ${collected}`;
+    npc.talked = false;
+    finalSpot.active = false; finalSpot.finished = false;
+    stage = 0; invuln = 0;
+    statusEl.textContent = '💘 Valentine Quest';
+    // reset hearts positions (simple)
+    hearts[0].x = 280; hearts[0].y = 250; hearts[0].vx = 2.2; hearts[0].vy = 0;
+    hearts[1].x = 420; hearts[1].y = 170; hearts[1].vx = -2.0; hearts[1].y = 0;
+    hearts[2].x = 650; hearts[2].y = 230; hearts[2].vx = 0; hearts[2].vy = 2.0;
+    // close any dialog
+    closeDialog();
+    // show intro again
+    openDialog("Valentine Quest 💘", STORY.intro, () => {
+      statusEl.textContent = `Collect memories + talk to the NPC. (Press E)`;
+    });
+  }
+
+  restartBtn.addEventListener('click', resetGame);
+
+  // Allow canvas to be focusable for keyboard users
+  canvas.setAttribute('tabindex','0');
+  canvas.addEventListener('focus', () => {
+    // no-op for now
+  });
+
+  // accessibility: allow overlay click to close when dialog not yesNoMode
+  overlay.addEventListener('click', () => {
+    if (dialogOpen && !yesNoMode) closeDialog();
+  });
+
+  // expose small helper for debugging in console
+  window.__valentine = { reset: resetGame };
+})();
+</script>
+</body>
+</html>
